@@ -220,11 +220,11 @@ function process_records!(dest, recs::Vector, basepath; verbose = true, strict =
             include_pth = normpath(joinpath(basepath, pth))
             msg("Processing include record: $pth")
             if !isfile(include_pth)
-                msg = "Include file $include_pth does not exist, skipping."
+                err_msg = "Include file $include_pth does not exist, skipping."
                 if strict
-                    error(msg)
+                    error(err_msg)
                 else
-                    println(msg)
+                    println(err_msg)
                     continue
                 end
             end

@@ -10,6 +10,7 @@ include("tuning.jl")
 include("corner_geometry.jl")
 include("parser_records.jl")
 include("injection_units.jl")
+include("analytical_aquifers.jl")
 include("group_controls.jl")
 include("compositional_keywords.jl")
 

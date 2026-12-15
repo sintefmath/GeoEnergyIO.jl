@@ -509,16 +509,18 @@ function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:ROCKOPTS})
 end
 
 function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:AQUTAB})
-    num = outer_data["RUNSPEC"]["AQUDIMS"][3]-1
-    for i in 1:num
-        skip_record(f)
+    tables = Matrix{Float64}[]
+    # Table 1 is built in. Deck tables are numbered from 2.
+    while aquifer_data_follows(f)
+        tab = parse_deck_matrix(f)
+        ismissing(tab) && break
+        size(tab, 2) == 2 && size(tab, 1) >= 2 ||
+            throw(ArgumentError("AQUTAB requires at least two rows of dimensionless time and pressure."))
+        all(isfinite, tab) && tab[1, 1] >= 0 && all(>(0), diff(tab[:, 1])) ||
+            throw(ArgumentError("AQUTAB time must be nonnegative and strictly increasing, and all values must be finite."))
+        push!(tables, Matrix(tab))
     end
-    parser_message(cfg, outer_data, "AQUTAB", PARSER_MISSING_SUPPORT)
-end
-
-function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:AQUCT})
-    skip_record(f)
-    parser_message(cfg, outer_data, "AQUCT", PARSER_MISSING_SUPPORT)
+    data["AQUTAB"] = tables
 end
 
 

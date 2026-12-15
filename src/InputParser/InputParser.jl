@@ -20,6 +20,7 @@ module InputParser
         skip_kw!(:TSCRIT, 1, PARSER_JUTULDARCY_MISSING_SUPPORT)
         skip_kw!(:CVCRIT, 1, PARSER_JUTULDARCY_MISSING_SUPPORT)
         skip_kw!(:RPTPRINT, 1)
+        skip_kw!(:DEBUG, 1)
         skip_kw!(:GUIDERAT, 1, PARSER_MISSING_SUPPORT)
         # Keywords without data (i.e. just the name)
         skip_kw!(:MULTOUT, 0)

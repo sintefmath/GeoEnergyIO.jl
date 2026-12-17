@@ -1,4 +1,5 @@
 module CornerPointGrid
+    import Jutul
     import Jutul: UnstructuredMesh, CartesianMesh
     import Jutul: Cells, Faces, BoundaryFaces
     import Jutul: number_of_cells, number_of_faces, number_of_boundary_faces
@@ -11,7 +12,7 @@ module CornerPointGrid
     import Jutul: cell_index
     import Jutul: jutul_message
     import StaticArrays: SVector
-    import LinearAlgebra: cross, dot, norm
+    import LinearAlgebra: cross, dot, norm, pinv
     import GeoEnergyIO.InputParser: parse_grdecl_file
     export mesh_from_grid_section
     # Default ztol for determining if two z-coordinates are effectively the
@@ -30,5 +31,6 @@ module CornerPointGrid
     include("pillars.jl")
     include("split_surfaces.jl")
     include("trace_mapping.jl")
+    include("quality.jl")
     include("bedding.jl")
 end

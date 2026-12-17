@@ -30,7 +30,7 @@ end
 """
     cpgrid_from_faulted_surfaces(X, Y, top, base, edges; layers=1,
         markers=[], slopes=Dict(), max_drift=0.2, active=nothing, erosion=nothing,
-        merge_wedges=false, thickness_tol=0.0)
+        merge_wedges=false, thickness_tol=0.0, thread_type=:serial)
 
 Build a split top/base grid from cell-centred depth matrices and mapped
 fault segments. Each named list in `edges` contains (i,j,:x) or (i,j,:y)
@@ -60,7 +60,7 @@ This preserves the cut and base, but can change local layer connectivity.
 """
 function cpgrid_from_faulted_surfaces(X,Y,top,base,edges;
         layers=1, markers=(), slopes=Dict(), max_drift=0.2, active=nothing, erosion=nothing,
-        merge_wedges=false, thickness_tol=0.0)
+        merge_wedges=false, thickness_tol=0.0, thread_type=:serial)
     check_grid_axes(X,Y)
     nx,ny = length(X)-1,length(Y)-1
     contacts = [top,markers...,base]
@@ -102,42 +102,44 @@ function cpgrid_from_faulted_surfaces(X,Y,top,base,edges;
     coord = zeros(6,nx+1,ny+1)
     z = zeros(2nx,2ny,2nz)
     limit = max_drift*min(minimum(diff(X)),minimum(diff(Y)))
-    for j in 1:ny+1, i in 1:nx+1
-        # Flood just the fan of up to four cells touching this pillar.
-        fan = [(u,v) for u in max(1,i-1):min(i,nx) for v in max(1,j-1):min(j,ny) if valid[u,v]]
-        lo,hi = Inf,-Inf
-        while !isempty(fan)
-            block = [pop!(fan)]
-            for (u,v) in block
-                for k in reverse(eachindex(fan))
-                    a,b = fan[k]
-                    abs(u-a)+abs(v-b) == 1 || continue
-                    (min(a,u),min(b,v),a==u ? :y : :x) in blocked && continue
-                    push!(block,popat!(fan,k))
+    grid_rows(ny+1,thread_type) do j
+        for i in 1:nx+1
+            # Flood just the fan of up to four cells touching this pillar.
+            fan = [(u,v) for u in max(1,i-1):min(i,nx) for v in max(1,j-1):min(j,ny) if valid[u,v]]
+            lo,hi = Inf,-Inf
+            while !isempty(fan)
+                block = [pop!(fan)]
+                for (u,v) in block
+                    for k in reverse(eachindex(fan))
+                        a,b = fan[k]
+                        abs(u-a)+abs(v-b) == 1 || continue
+                        (min(a,u),min(b,v),a==u ? :y : :x) in blocked && continue
+                        push!(block,popat!(fan,k))
+                    end
+                end
+                depths = [sum(s[u,v] for (u,v) in block)/length(block) for s in contacts]
+                cut = isnothing(erosion) ? first(depths) :
+                    clamp(sum(erosion[u,v] for (u,v) in block)/length(block),first(depths),last(depths))
+                lo,hi = min(cut,lo),max(last(depths),hi)
+                for l in eachindex(widths)
+                    # Write each shared contact from a single value to avoid
+                    # artificial gaps caused by rounding at layer boundaries.
+                    levels = range(depths[l],depths[l+1];length=widths[l]+1)
+                    for (u,v) in block, k in 1:widths[l]
+                        a,b,c = i+u-1,j+v-1,2*(offsets[l]+k)
+                        z[a,b,c-1] = max(cut,levels[k])
+                        z[a,b,c] = max(cut,levels[k+1])
+                    end
                 end
             end
-            depths = [sum(s[u,v] for (u,v) in block)/length(block) for s in contacts]
-            cut = isnothing(erosion) ? first(depths) :
-                clamp(sum(erosion[u,v] for (u,v) in block)/length(block),first(depths),last(depths))
-            lo,hi = min(cut,lo),max(last(depths),hi)
-            for l in eachindex(widths)
-                # Write each shared contact from a single value to avoid
-                # artificial gaps caused by rounding at layer boundaries.
-                levels = range(depths[l],depths[l+1];length=widths[l]+1)
-                for (u,v) in block, k in 1:widths[l]
-                    a,b,c = i+u-1,j+v-1,2*(offsets[l]+k)
-                    z[a,b,c-1] = max(cut,levels[k])
-                    z[a,b,c] = max(cut,levels[k+1])
-                end
-            end
+            isfinite(lo) || (lo = hi = 0.0)
+            sx,sy = get(slopes,(i,j),(0.0,0.0))
+            isfinite(sx) && isfinite(sy) || throw(ArgumentError("Invalid slope at ($i,$j)"))
+            slope = hypot(sx,sy)
+            scale = iszero(slope) ? 0.0 : min((hi-lo)/2,limit/slope)
+            dx,dy = scale*sx,scale*sy
+            coord[:,i,j] .= (X[i]-dx,Y[j]-dy,lo,X[i]+dx,Y[j]+dy,hi)
         end
-        isfinite(lo) || (lo = hi = 0.0)
-        sx,sy = get(slopes,(i,j),(0.0,0.0))
-        isfinite(sx) && isfinite(sy) || throw(ArgumentError("Invalid slope at ($i,$j)"))
-        slope = hypot(sx,sy)
-        scale = iszero(slope) ? 0.0 : min((hi-lo)/2,limit/slope)
-        dx,dy = scale*sx,scale*sy
-        coord[:,i,j] .= (X[i]-dx,Y[j]-dy,lo,X[i]+dx,Y[j]+dy,hi)
     end
     actnum = repeat(valid,1,1,nz)
     isnothing(active) || (actnum .&= active)
@@ -146,7 +148,9 @@ function cpgrid_from_faulted_surfaces(X,Y,top,base,edges;
             valid[i,j] || continue
             I,J = 2i-1:2i,2j-1:2j
             for k in 1:nz
-                if merge_wedges && k<nz && any(z[a,b,2k]-z[a,b,2k-1]<=thickness_tol for a in I,b in J)
+                # Never transfer thickness through an inactive layer.
+                if merge_wedges && k<nz && actnum[i,j,k] && actnum[i,j,k+1] &&
+                        any(z[a,b,2k]-z[a,b,2k-1]<=thickness_tol for a in I,b in J)
                     for a in I, b in J
                         z[a,b,2k] = z[a,b,2k+1] = z[a,b,2k-1]
                     end

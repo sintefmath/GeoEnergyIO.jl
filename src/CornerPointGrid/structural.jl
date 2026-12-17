@@ -108,8 +108,7 @@ end
 function sample_horizon(h, X, Y)
     s = h.surface
     if s isa BilinearInterpolant
-        inside(x,y) = first(s.X) <= x <= last(s.X) && first(s.Y) <= y <= last(s.Y)
-        return [inside(x,y) ? s(x,y) : NaN for x in X, y in Y]
+        return sample_survey(s,X,Y)
     end
     if s isa AbstractMatrix
         size(s) == (length(X), length(Y)) || throw(DimensionMismatch("Wrong pillar dimensions for $(h.name)"))
@@ -165,8 +164,12 @@ function apply_fault!(shift, specs, profile, X, Y, nz, fitted, span)
         in_span || continue
         for (di,dj,dir) in ((1,0,"X"), (0,1,"Y"))
             i > di && j > dj && side[i,j] != side[i-di,j-dj] || continue
-            t = (di,dj)[d] == 1 ? (X[i],Y[j])[d] : c[d]
-            f.tips == :taper && !(first(axis) <= t <= last(axis)) && continue
+            if f.tips == :taper
+                # A transverse face spans two stations. Its centre can be
+                # outside the trace while one end still has nonzero throw.
+                a,b = d == 1 ? (X[i],X[i+1-di]) : (Y[j],Y[j+1-dj])
+                b > first(axis) && a < last(axis) || continue
+            end
             push!(specs, ((i-di):(i-di), (j-dj):(j-dj), 1:nz, dir))
         end
     end
@@ -175,7 +178,7 @@ end
 """
     cpgrid_from_horizons(X, Y, horizons::AbstractVector{<:Horizon};
         layer_width=1, faults=[], erosion=nothing, min_thickness=0, facies=nothing,
-        intersection_tol=1e-8, determinant_tol=1e-10, max_iterations=24)
+        intersection_tol=1e-8, determinant_tol=1e-10, max_iterations=24, thread_type=:serial)
 
 Sample named surfaces in depositional order from shallow to deep. Subdivide,
 truncate from above at the optional erosion Horizon, then sum fault offsets.
@@ -187,14 +190,14 @@ threshold `intersection_tol`, dimensionless minimum strike determinant
 """
 function cpgrid_from_horizons(X, Y, horizons::AbstractVector{<:Horizon};
         layer_width = 1, faults = GridFault[], erosion = nothing, min_thickness = 0, facies = nothing,
-        intersection_tol=1e-8, determinant_tol=1e-10, max_iterations::Int=24)
+        intersection_tol=1e-8, determinant_tol=1e-10, max_iterations::Int=24, thread_type=:serial)
     check_grid_tolerances(; min_thickness,intersection_tol,determinant_tol)
     max_iterations > 0 || throw(ArgumentError("max_iterations must be positive"))
     names = [h.name for h in horizons]
     allunique(names) || throw(ArgumentError("Duplicate horizon name"))
     allunique([f.name for f in faults]) || throw(ArgumentError("Duplicate fault name"))
     depths = [sample_horizon(h, X, Y) for h in horizons]
-    grid = cpgrid_from_horizons(X, Y, depths; layer_width)
+    grid = cpgrid_from_horizons(X, Y, depths; layer_width, thread_type)
     grid["HORIZONS"] = names
     nx, ny, nz = grid["cartDims"]
     shift = zeros(2nx,2ny)
@@ -213,28 +216,44 @@ function cpgrid_from_horizons(X, Y, horizons::AbstractVector{<:Horizon};
     z = reshape(grid["ZCORN"], 2nx,2ny,2nz)
     active = grid["ACTNUM"]
     coord = reshape(grid["COORD"], 6,nx+1,ny+1)
-    for j in 1:ny, i in 1:nx
-        for b in 0:1, a in 0:1
-            u, v = 2i-1+a, 2j-1+b
-            for k in 1:2nz
-                z[u,v,k] = max(z[u,v,k], cut[i+a,j+b]) + shift[u,v]
-            end
-            # Enclose both sides of every fault on each vertical pillar.
-            coord[3,i+a,j+b] = min(coord[3,i+a,j+b], z[u,v,1])
-            coord[6,i+a,j+b] = max(coord[6,i+a,j+b], z[u,v,end])
-        end
-        for k in 1:nz
-            thickness = sum(z[u,v,2k] - z[u,v,2k-1] for u in 2i-1:2i, v in 2j-1:2j)/4
-            active[i,j,k] &= thickness > min_thickness
-        end
-    end
+    limits = clip_and_shift!(z,active,coord,cut,shift,min_thickness)
     if !isempty(fitted)
-        fit_fault_pillars!(coord, X, Y, profiles, fitted, extrema(z);
+        fit_fault_pillars!(coord, X, Y, profiles, fitted, limits;
             intersection_tol,determinant_tol,max_iterations)
         grid["FAULT_PILLARS"] = fitted
     end
     isnothing(facies) || map_facies!(grid, facies)
     return grid
+end
+
+# Specialize the cell loop on the concrete arrays from the grid dictionary.
+# Inactive columns may contain placeholders far above the reservoir.
+function clip_and_shift!(z,active,coord,cut,shift,min_thickness)
+    lo,hi = Inf,-Inf
+    for idx in CartesianIndices(active)
+        i,j,k = Tuple(idx)
+        thickness = 0.0
+        top,base = Inf,-Inf
+        for b in 0:1, a in 0:1
+            u,v = 2i-1+a,2j-1+b
+            e,d = cut[i+a,j+b],shift[u,v]
+            t = z[u,v,2k-1] = max(z[u,v,2k-1],e)+d
+            h = z[u,v,2k] = max(z[u,v,2k],e)+d
+            thickness += h-t
+            top,base = min(top,t),max(base,h)
+            if k==1
+                coord[3,i+a,j+b] = min(coord[3,i+a,j+b],t)
+            end
+            if k==size(active,3)
+                coord[6,i+a,j+b] = max(coord[6,i+a,j+b],h)
+            end
+        end
+        active[idx] &= thickness/4 > min_thickness
+        if active[idx]
+            lo,hi = min(lo,top),max(hi,base)
+        end
+    end
+    return lo,hi
 end
 
 """
@@ -244,6 +263,7 @@ end
 Assign positive integer codes from a logical IJK array, one code per
 depositional interval, or a callback `(x,y,z,layer,i,j,k) -> code` evaluated
 at the mean of the eight corners. Inactive cells receive zero.
+Without LAYERNUM, the logical K index identifies the interval.
 Returns the grid. Use `grid["FACIES"][mesh.cell_map]` for mesh ordering.
 
 For a separate rectilinear volume, pass voxel edges in increasing order.
@@ -251,17 +271,18 @@ The containing voxel supplies the code, with ties going to the higher index
 and the final edge included. Outside centers require an explicit fallback code.
 """
 function map_facies!(grid, source)
-    dims = grid["cartDims"]
-    layers = grid["LAYERNUM"]
+    dims = Tuple(grid["cartDims"])
+    layers = get(grid,"LAYERNUM",nothing)
+    active = grid_activity(grid)
     if source isa AbstractVector
-        length(source) == maximum(layers) || throw(DimensionMismatch("Need one code per interval"))
+        length(source) == (isnothing(layers) ? dims[3] : maximum(layers)) || throw(DimensionMismatch("Need one code per interval"))
     elseif source isa AbstractArray
         size(source) == dims || throw(DimensionMismatch("Expected facies dimensions $dims"))
     end
     codes = zeros(Int, dims)
     for c in CartesianIndices(codes)
-        grid["ACTNUM"][c] || continue
-        layer = layers[c]
+        active[c] || continue
+        layer = isnothing(layers) ? c[3] : layers[c]
         if source isa AbstractVector
             code = source[layer]
         elseif source isa AbstractArray

@@ -3,7 +3,7 @@
     cpgrid_from_horizons(X, Y, depths, (100, 100))
     cpgrid_from_horizons(X, Y, depths, sz = missing;
         layer_width = 1,
-        transforms = [(x, y, z, x_c, y_c, i, j, k) -> z],
+        transforms = (), thread_type = :serial,
         xy_transform = (x, y, i, j, z_t, z_b) -> (x, y, x, y)
     )
 
@@ -27,6 +27,7 @@ as the horizons.
   an array of integers with the same length as the number of horizons/depths
   minus one. Default is 1, i.e. that each layer has one cell in the vertical
   direction.
+- `thread_type`: Use `:threads` with thread-safe transforms to process rows using Jutul.
 - `transforms`: A function or an array of functions that can be used to modify
   the depth of each cell. The function(s) should take the following arguments:
   `x`, `y`, `z`, `x_c`, `y_c`, `i`, `j`, `k`, where `x`, `y` and `z` are the
@@ -43,11 +44,11 @@ as the horizons.
 """
 function cpgrid_from_horizons(X, Y, depths, sz = missing;
         layer_width = 1,
-        transforms = [(x, y, z, x_c, y_c, i, j, k) -> z],
+        transforms = (), thread_type = :serial,
         xy_transform = (x, y, i, j, z_t, z_b) -> (x, y, x, y)
     )
     if transforms isa Function
-        transforms = [transforms]
+        transforms = (transforms,)
     end
     num_layers = length(depths)-1
     num_layers >= 1 || throw(ArgumentError("Provide at least two horizons"))
@@ -68,19 +69,6 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
     for (i, d) in enumerate(depths)
         size(d) == (nx, ny) || throw(ArgumentError("depths must have size ($nx, $ny), was $(size(d)) for depth #$i"))
     end
-    function resample_2d(vals, new_size)
-        nx, ny = new_size
-        I = get_2d_interpolator(X, Y, vals)
-        new_x = range(first(X), last(X), length = nx)
-        new_y = range(first(Y), last(Y), length = ny)
-        vals = zeros(nx, ny)
-        for i in 1:nx
-            for j in 1:ny
-                vals[i, j] = I(new_x[i], new_y[j])
-            end
-        end
-        return vals
-    end
     if !ismissing(sz)
         length(sz) == 2 || throw(ArgumentError("sz must have length 2"))
         nx, ny = sz
@@ -89,8 +77,7 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
         min(nx, ny) >= 2 || throw(ArgumentError("Need at least two pillars per axis"))
         X_new = range(first(X), last(X), length = nx)
         Y_new = range(first(Y), last(Y), length = ny)
-        depths_new = [resample_2d(d, sz) for d in depths]
-        # Replace values since they might be captured.
+        depths_new = [sample_survey(get_2d_interpolator(X,Y,d; cap_endpoints=false), X_new,Y_new) for d in depths]
         X = X_new
         Y = Y_new
         depths = depths_new
@@ -111,7 +98,7 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
             d[p] = previous
         end
     end
-    coord = zeros(nx*ny, 6)
+    coord = zeros(6, nx*ny)
     for i in 1:nx
         for j in 1:ny
             I = i + (j-1)*nx
@@ -121,12 +108,12 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
             z_b = depths[end][i, j]
             x_t, y_t, x_b, y_b = xy_transform(x_t, y_t, i, j, z_t, z_b)
             all(isfinite, (x_t, y_t, x_b, y_b)) || throw(ArgumentError("Invalid pillar ($i, $j)"))
-            coord[I, 1] = x_t
-            coord[I, 2] = y_t
-            coord[I, 3] = z_t
-            coord[I, 4] = x_b
-            coord[I, 5] = y_b
-            coord[I, 6] = z_b
+            coord[1, I] = x_t
+            coord[2, I] = y_t
+            coord[3, I] = z_t
+            coord[4, I] = x_b
+            coord[5, I] = y_b
+            coord[6, I] = z_b
         end
     end
     zcorn = zeros((nx-1)*(ny-1)*(nz-1)*8)
@@ -141,12 +128,11 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
         num_vertical_cells_in_layer = nz_layer[layerNo]
         @. layer_index[:, :, (k_offset+1):(k_offset+num_vertical_cells_in_layer)] = layerNo
         mask = valid[layerNo] .& valid[layerNo+1]
-        cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, mask, D, k_offset, num_vertical_cells_in_layer, transforms)
+        cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, mask, D, k_offset, num_vertical_cells_in_layer, transforms, thread_type)
         k_offset += num_vertical_cells_in_layer
     end
-    coord_vec = vec(coord')
     return Dict(
-        "COORD" => coord_vec,
+        "COORD" => vec(coord),
         "ZCORN" => zcorn,
         "LAYERNUM" => layer_index,
         "cartDims" => D,
@@ -161,42 +147,62 @@ function check_grid_axes(axes...)
     end
 end
 
-function cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, mask, D, k_offset, num_vertical_cells_in_layer, transforms)
-    for k_base in 1:num_vertical_cells_in_layer
-        k = k_base + k_offset
-        @assert k <= D[3]
-        for i in 1:D[1]
-            x_cell = (X[i] + X[i+1])/2
-            for j in 1:D[2]
-                y_cell = (Y[j] + Y[j+1])/2
-                cell = ijk_to_linear(i, j, k, D)
-                has_thickness = false
-                for i_upper in (0, 1)
-                    for j_upper in (0, 1)
-                        z_t = top[i+i_upper, j+j_upper]
-                        z_d = bottom[i+i_upper, j+j_upper]
-                        Δz = (z_d - z_t)/num_vertical_cells_in_layer
-                        low_ix = get_corner_index(cell, (i_upper, j_upper, 0), D)
-                        hi_ix = get_corner_index(cell, (i_upper, j_upper, 1), D)
+# Avoid 0*NaN from adjacent missing picks on exact survey lines and nodes.
+function sample_survey(s::BilinearInterpolant, X, Y)
+    X == s.X && Y == s.Y && return s.F
+    function sample(x,y)
+        first(s.X) <= x <= last(s.X) && first(s.Y) <= y <= last(s.Y) || return NaN
+        v = s(x,y)
+        isfinite(v) && return v
+        i,j = searchsortedfirst(s.X,x),searchsortedfirst(s.Y,y)
+        if s.X[i] == x
+            s.Y[j] == y && return s.F[i,j]
+            return get_1d_interpolator(s.Y,view(s.F,i,:); cap_endpoints=false)(y)
+        elseif s.Y[j] == y
+            return get_1d_interpolator(s.X,view(s.F,:,j); cap_endpoints=false)(x)
+        end
+        return NaN
+    end
+    return [sample(x,y) for x in X, y in Y]
+end
 
-                        z_low = z_t + (k_base-1)*Δz
-                        z_high = k_base == num_vertical_cells_in_layer ? z_d : z_t + k_base*Δz
-                        actnum[i,j,k] &= mask[i+i_upper,j+j_upper]
-                        x = X[i + i_upper]
-                        y = Y[j + j_upper]
-                        for F_t in transforms
-                            z_low = F_t(x, y, z_low, x_cell, y_cell, i, j, k)
-                            z_high = F_t(x, y, z_high, x_cell, y_cell, i, j, k)
-                        end
-                        isfinite(z_low) && isfinite(z_high) && z_low <= z_high ||
-                            throw(ArgumentError("Invalid transformed depths at cell ($i, $j, $k)"))
-                        has_thickness |= z_high > z_low
-                        zcorn[low_ix] = z_low
-                        zcorn[hi_ix] = z_high
-                    end
+function grid_rows(f,n,thread_type)
+    # Older Jutul releases support only serial construction here.
+    thread_type === :serial && return foreach(f,1:n)
+    isdefined(Jutul,:threaded_loop) || throw(ArgumentError("Threading requires Jutul.threaded_loop"))
+    return Jutul.threaded_loop(f,n,thread_type)
+end
+
+function cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, mask, D,
+        k_offset, width, transforms, thread_type)
+    z = reshape(zcorn,2D[1],2D[2],2D[3])
+    grid_rows(D[2],thread_type) do j
+        y_cell = (Y[j]+Y[j+1])/2
+        for r in 1:width, i in 1:D[1]
+            k = k_offset+r
+            x_cell = (X[i]+X[i+1])/2
+            valid, thick = true, false
+            for b in 0:1, a in 0:1
+                u,v = i+a,j+b
+                t,d = top[u,v],bottom[u,v]
+                dz = (d-t)/width
+                lo = t+(r-1)*dz
+                hi = r==width ? d : t+r*dz
+                for transform in transforms
+                    lo = transform(X[u],Y[v],lo,x_cell,y_cell,i,j,k)
+                    hi = transform(X[u],Y[v],hi,x_cell,y_cell,i,j,k)
                 end
-                actnum[i, j, k] &= has_thickness
+                p,q = 2i-1+a,2j-1+b
+                isfinite(lo) && isfinite(hi) && lo<=hi ||
+                    throw(ArgumentError("Invalid transformed depths at cell ($i, $j, $k)"))
+                if !isempty(transforms) && k>1 && lo < z[p,q,2k-2]
+                    throw(ArgumentError("Overlapping transformed layers at cell ($i, $j, $k)"))
+                end
+                valid &= mask[u,v]
+                thick |= hi>lo
+                z[p,q,2k-1],z[p,q,2k] = lo,hi
             end
+            actnum[i,j,k] = valid && thick
         end
     end
 end

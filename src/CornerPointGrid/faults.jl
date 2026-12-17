@@ -52,6 +52,15 @@ function get_ijk_lookups(G::UnstructuredMesh)
     return (lookups, ijk)
 end
 
+# The mesh tagger and trace projection must agree on both deck spellings.
+function fault_direction(dir)
+    axis = findfirst(pair -> first(dir) in pair, (('X','I'), ('Y','J'), ('Z','K')))
+    if isnothing(axis) || !(length(dir)==1 || (length(dir)==2 && last(dir) in ('+','-')))
+        throw(ArgumentError("Invalid fault direction $dir"))
+    end
+    return axis, last(dir)=='-' ? -1 : 1
+end
+
 function fault_to_faces(G::UnstructuredMesh, specs, lookups = missing, faultname = :FAULT;
         exposed=nothing, boundary=nothing)
     if ismissing(lookups)
@@ -62,29 +71,8 @@ function fault_to_faces(G::UnstructuredMesh, specs, lookups = missing, faultname
     fault_faces = Int[]
     for (I, J, K, dir) in specs
         IJK = (I, J, K)
-        @assert length(dir) == 1 || length(dir) == 2
-        d = dir[1]
-        if d == 'X' || d == 'I'
-            ix_self = 1
-            ix_1 = 2
-            ix_2 = 3
-        elseif d == 'Y' || d == 'J'
-            ix_self = 2
-            ix_1 = 1
-            ix_2 = 3
-        elseif d == 'Z' || d == 'K'
-            ix_self = 3
-            ix_1 = 1
-            ix_2 = 2
-        else
-            error("Bad direction for fault $faultname entry: $dir")
-        end
-        if length(dir) == 1 || dir[2] == '+'
-            inc = 1
-        else
-            @assert dir[2] == '-'
-            inc = -1
-        end
+        ix_self,inc = fault_direction(dir)
+        ix_1,ix_2 = ix_self == 1 ? (2,3) : ix_self == 2 ? (1,3) : (1,2)
         range_self = IJK[ix_self]
         range_1 = IJK[ix_1]
         range_2 = IJK[ix_2]

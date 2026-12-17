@@ -83,22 +83,18 @@ fig
 
 ## Generation of corner-point meshes
 
-The package also contains functionality for generating corner-point meshes.
+Choose the input representation before choosing a gridder.
 
-```@docs
-cpgrid_from_horizons
-cpgrid_from_faulted_surfaces
-screen_fault_traces
-map_fault_traces
-map_grid_structure
-fill_fault_blocks
-restore_erosion
-Horizon
-GridFault
-map_facies!
-BedSet
-cpgrid_from_beds
-```
+| Available data | Constructor | What determines the geometry |
+| --- | --- | --- |
+| Ordered horizons and fault traces | `cpgrid_from_horizons` | Pillar samples, optional displacement and fitted pillar lines |
+| Cell-centred picks on opposite sides of faults | `cpgrid_from_faulted_surfaces` | Separate corner depths within each fault block |
+| Repeated inclined beds between bounding surfaces | `cpgrid_from_beds` | Bed spacing, dip, drapes and scour surfaces |
+
+Use one projected coordinate system and consistent length units. On a grid
+of `nx × ny` columns, pillar samples have size `(nx+1, ny+1)` and cell-centred
+samples have size `(nx, ny)`. A missing pick and a real pinch-out have
+different implications for connectivity. Keep those masks separate.
 
 ### A structural model with erosion, faults and facies
 
@@ -142,6 +138,53 @@ For the fitted gridder, set `intersection_tol` in horizontal coordinate
 units and `determinant_tol` for the dimensionless strike determinant.
 Use `max_iterations` to limit the number of iterations at crossings.
 
+### Checking a generated grid
+
+Check the mesh that will enter the simulation. Disable automatic depth repair
+during development so that an overlap cannot be silently changed. Reuse
+the mesh and geometry if you have already built them.
+
+```@example structural
+geometry = Jutul.tpfv_geometry(mesh)
+report = check_grid_quality(grid, mesh; geometry, thickness_tol=0.1)
+(report.ok, report.volume_range, length(report.thin_cells))
+```
+
+Start with `report.bad_cells`. These are logical `CartesianIndex(i,j,k)`
+values, so you can inspect `grid["LAYERNUM"][idx]` and the corresponding
+horizons even after inactive cells have been removed. Face indices refer
+to the processed mesh. For instance, to find both cells next to an internal
+face with a bad right-hand normal:
+
+```@example structural
+[(f, Jutul.cell_ijk(mesh,l), Jutul.cell_ijk(mesh,r))
+ for f in report.bad_right_normals for (l,r) in (mesh.faces.neighbors[f],)]
+```
+
+The report reuses Jutul's volume, face area and normal checks. It also checks
+the other side of internal faces and the depth ordering of surviving cells.
+A successful check cannot establish that a geological interpretation is
+correct. Review the following even when `report.ok` is true.
+
+- **Thin cells.** Inspect mean thickness against your length units and compare
+  pore volume with simulator cutoffs before removing or merging remnants.
+- **Vertical gaps.** Check consecutive surviving cells without a shared face.
+  An impermeable interbed can justify a gap. A collapsed bed intended to
+  transmit flow needs a connection. Check the PINCH settings and the
+  downstream simulator's treatment of those connections.
+- **Untagged faults.** Verify the trace crosses active cells. A fully exposed
+  wall can have boundary tags only. A named tag by itself does not seal a fault.
+
+If construction fails before a mesh exists, inspect the named fault, pillar
+or cell reported by the constructor. Check coordinate units, fault ordering,
+axis choice and data coverage before relaxing tolerances.
+
+Both horizon and split-surface generators accept `thread_type=:threads`
+on Jutul versions providing `threaded_loop`. Start Julia with multiple threads.
+The default is `:serial`. User-supplied depth transforms must be thread-safe
+for parallel generation. Coordinate arrays and depth matrices must remain
+unchanged during construction.
+
 ### Intersecting fault surfaces
 
 For a trace running along Y, positive dip moves the fault east with depth.
@@ -158,7 +201,9 @@ mid-depth, extended linearly at the ends. A straight COORD pillar approximates
 a curved surface when it passes a bend. Choose opposite axes for crossing
 faults. Each family must keep its ordering throughout the stack. Explicit
 `pillar` indices can control the number of columns between faults.
-The generator rejects coincident assignments and folded grids.
+The generator rejects coincident assignments and folded grids. Only active
+corners set the fitting depth range. A finite tip tags every face with a
+positive trace overlap, including a face whose centre lies beyond the tip.
 
 A vector of signed dips follows the original trace order. Interpolation is
 linear in signed cotangent, the horizontal run per unit depth normal to
@@ -183,6 +228,11 @@ each fault as the top and base. Missing, coincident or crossed contacts
 deactivate the whole column. `LAYERNUM` identifies the source interval.
 
 ### From mapped traces to a grid
+
+At junctions the mapper solves the normal drift constraints in least squares.
+The relative singular-value cutoff `slope_rtol` controls when nearly parallel
+constraints are treated as dependent. Inspect fitted slopes before applying
+`max_drift`, which bounds horizontal displacement in grid spacings.
 
 Use `map_fault_traces` to convert named line segments to column walls.
 Segments may branch, terminate or cross. Add two components to each vertex
@@ -255,7 +305,7 @@ grid = cpgrid_from_faulted_surfaces(X, Y, roof, base, network.edges;
 This assumes that thinning within 30 depth units of the unconformity
 represents lost section. Thickness is extrapolated within connected
 fault blocks. A zero band disables extrapolation. The default retains
-partial wedges. Set `merge_wedges=true` to combine upper remnants with
+partial wedges. Wedge merging never transfers thickness across a masked layer. Set `merge_wedges=true` to combine upper remnants with
 the next layer that exceeds `thickness_tol` at all four corners. This
 preserves the cut and base but changes local connectivity.
 
@@ -386,6 +436,24 @@ mesh4 = mesh_from_grid_section(grd)
 fig, ax, plt = plot_cell_data(mesh4, grd["LAYERNUM"][mesh4.cell_map], colormap = :winter)
 Jutul.plot_mesh_edges!(ax, mesh4)
 fig
+```
+
+## Grid generation API
+
+```@docs
+cpgrid_from_horizons
+cpgrid_from_faulted_surfaces
+screen_fault_traces
+map_fault_traces
+map_grid_structure
+fill_fault_blocks
+restore_erosion
+Horizon
+GridFault
+map_facies!
+BedSet
+cpgrid_from_beds
+check_grid_quality
 ```
 
 ## Utilities

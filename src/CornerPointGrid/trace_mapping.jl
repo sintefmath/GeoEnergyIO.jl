@@ -68,7 +68,7 @@ function screen_fault_traces(segments; polygon_sets=(), radius=0, surface=nothin
 end
 
 """
-    map_fault_traces(X, Y, segments; max_link=Inf)
+    map_fault_traces(X, Y, segments; max_link=Inf, slope_rtol=1e-6)
 
 Snap named line segments to connected column walls on possibly nonuniform
 pillar axes. Supply a dictionary of name => collection of (p,q) pairs.
@@ -76,14 +76,16 @@ Vertices are (x,y) or (x,y,dx_dz,dy_dz). Use `zip(points, Iterators.drop(points,
 for a polyline. Separate segments allow branches and disconnected patches.
 Skip links longer than max_link in horizontal units. Return named `edges`
 and pillar `slopes` for `cpgrid_from_faulted_surfaces`. Only the component
-normal to the trace is constrained. Contributions at junctions are averaged.
+normal to the trace is constrained. At junctions solve the normal constraints
+in least squares, discarding singular values below `slope_rtol` times the largest.
 """
-function map_fault_traces(X,Y,segments; max_link=Inf)
+function map_fault_traces(X,Y,segments; max_link=Inf, slope_rtol=1e-6)
     check_grid_axes(X,Y)
     max_link >= 0 || throw(ArgumentError("Expected a nonnegative link distance"))
+    0 <= slope_rtol < 1 || throw(ArgumentError("Expected slope_rtol in [0,1)"))
     cx,cy = cell_midpoints(X),cell_midpoints(Y)
     edges = Dict{String,Vector{Tuple{Int,Int,Symbol}}}()
-    drift = Dict{Tuple{Int,Int},Vector{NTuple{2,Float64}}}()
+    drift = Dict{Tuple{Int,Int},Vector{NTuple{3,Float64}}}()
     for (name,lines) in segments
         walls = Tuple{Int,Int,Symbol}[]
         for (p,q) in lines
@@ -112,15 +114,26 @@ function map_fault_traces(X,Y,segments; max_link=Inf)
                     slope = sum(normal[k]*((1-w)*p[k+2]+w*q[k+2]) for k in 1:2)
                     for l in j:j+1
                         idx = dir==:x ? (i+1,l) : (l,i+1)
-                        push!(get!(valtype(drift),drift,idx),slope .* normal)
+                        push!(get!(valtype(drift),drift,idx),(normal...,slope))
                     end
                 end
             end
         end
         isempty(walls) || (edges[String(name)] = unique!(walls))
     end
-    slopes = Dict(idx => (sum(first,v)/length(v),sum(last,v)/length(v)) for (idx,v) in drift)
+    slopes = Dict(idx => solve_drift(rows,slope_rtol) for (idx,rows) in drift)
     return (;edges,slopes)
+end
+
+function solve_drift(rows,rtol)
+    # Minimum-norm solution leaves unconstrained along-strike motion at zero.
+    x,y,_ = first(rows)
+    if all(r -> r[1]==x && r[2]==y, rows)
+        return (x,y) .* (sum(last,rows)/length(rows))
+    end
+    A = [row[k] for row in rows, k in 1:2]
+    dx,dy = pinv(A;rtol)*last.(rows)
+    return (dx,dy)
 end
 
 cell_midpoints(axis) = [(axis[i]+axis[i+1])/2 for i in 1:length(axis)-1]
@@ -142,7 +155,7 @@ function map_grid_structure(X,Y,grid; transform=tuple, fraction=0.5)
     0 <= fraction <= 1 || throw(ArgumentError("Expected fraction in [0,1]"))
     nx,ny,nz = grid["cartDims"]
     coord = reshape(grid["COORD"],6,nx+1,ny+1)
-    active = reshape(grid["ACTNUM"],nx*ny,nz)
+    active = reshape(grid_activity(grid),nx*ny,nz)
     points = map(CartesianIndices((nx+1,ny+1))) do idx
         x,y,z,u,v,w = view(coord,:,idx)
         a,b = transform(x,y)
@@ -183,11 +196,12 @@ function map_grid_structure(X,Y,grid; transform=tuple, fraction=0.5)
         lines = get!(valtype(segments),segments,String(name))
         for (I,J,K,dir) in specs, i in I, j in J
             any(view(active,i+nx*(j-1),K)) || continue
-            if startswith(dir,"X")
-                u = i+(dir!="X-")
+            axis,inc = fault_direction(dir)
+            if axis==1
+                u = i+(inc>0)
                 push!(lines,(points[u,j],points[u,j+1]))
-            elseif startswith(dir,"Y")
-                v = j+(dir!="Y-")
+            elseif axis==2
+                v = j+(inc>0)
                 push!(lines,(points[i,v],points[i+1,v]))
             end
         end

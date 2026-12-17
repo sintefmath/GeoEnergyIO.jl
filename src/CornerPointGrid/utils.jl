@@ -133,12 +133,14 @@ function cell_volume(corners)
     return abs(signed_volume)
 end
 
+# Mapping uses the declared mask. MINPV removal belongs to mesh processing.
+function grid_activity(g)
+    dims = Tuple(g["cartDims"])
+    return haskey(g,"ACTNUM") ? reshape(g["ACTNUM"], dims) : trues(dims)
+end
+
 function get_effective_actnum(g)
-    if haskey(g, "ACTNUM")
-        actnum = copy(g["ACTNUM"])
-    else
-        actnum = fill(true, g["cartDims"])
-    end
+    actnum = copy(grid_activity(g))
     actnum, modified = handle_zero_effective_porosity!(actnum, g)
     return (actnum, modified)
 end

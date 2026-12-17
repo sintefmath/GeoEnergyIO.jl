@@ -478,11 +478,6 @@ function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:GRUPTREE})
     push_and_create!(data, "GRUPTREE", rec)
 end
 
-function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:AQUFETP})
-    parser_message(cfg, outer_data, "AQUFETP", PARSER_MISSING_SUPPORT)
-    skip_record(f)
-end
-
 function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:WTEMP})
     d = "Default"
     defaults = [d, NaN]

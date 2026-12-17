@@ -368,6 +368,14 @@ function deck_unit(sys::DeckUnitSystem, ::Val{:aquifer_transmissibility})
     return deck_unit(sys, :transmissibility)/deck_unit(sys, :viscosity)
 end
 
+function deck_unit(sys::DeckUnitSystem, ::Val{:aquifer_productivity_index})
+    return deck_unit(sys, :liquid_rate_surface)/deck_unit(sys, :pressure)
+end
+
+function deck_unit(sys::DeckUnitSystem, ::Val{:aquifer_water_flux})
+    return deck_unit(sys, :liquid_rate_surface)/deck_unit(sys, :area)
+end
+
 # High level unit support - exposed to users
 
 """

@@ -239,6 +239,56 @@ function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:FIELDSEP})
 end
 
 
+function aquifer_data_follows(f)
+    # Some decks omit the final slash or only supply a subset of the AQUDIMS
+    # influence tables. Leave the following keyword for the outer parser.
+    start = position(f)
+    try
+        while !eof(f)
+            line = strip(readline(f))
+            if isempty(line) || startswith(line, "--")
+                continue
+            end
+            return occursin(r"^[0-9.+*/-]", line)
+        end
+        return false
+    finally
+        seek(f, start)
+    end
+end
+
+function parse_analytical_aquifer_records!(data, units, f, keyword, defaults, unit_types)
+    records = get!(data, keyword, Vector{Vector{Any}}())
+    while aquifer_data_follows(f)
+        record = read_record(f)
+        isempty(record) && break
+        values = parse_defaulted_line(record, defaults; keyword)
+        swap_unit_system_axes!(values, units, unit_types)
+        push!(records, values)
+    end
+    return records
+end
+
+function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:AQUCT})
+    defaults = Any[1, NaN, NaN, NaN, NaN, NaN, NaN, NaN, 360.0, 1, 1, 0.0, NaN]
+    unit_types = (:id, :length, :pressure, :permeability, :id, :compressibility,
+        :length, :length, :id, :id, :id, :concentration, :relative_temperature)
+    return parse_analytical_aquifer_records!(data, units, f, "AQUCT", defaults, unit_types)
+end
+
+function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:AQUFETP})
+    defaults = Any[1, NaN, NaN, NaN, NaN, NaN, 1, 0.0, NaN]
+    unit_types = (:id, :length, :pressure, :liquid_volume_surface, :compressibility,
+        :aquifer_productivity_index, :id, :concentration, :relative_temperature)
+    return parse_analytical_aquifer_records!(data, units, f, "AQUFETP", defaults, unit_types)
+end
+
+function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:AQUFLUX})
+    defaults = Any[1, NaN, 0.0, NaN, NaN]
+    unit_types = (:id, :aquifer_water_flux, :concentration, :relative_temperature, :pressure)
+    return parse_analytical_aquifer_records!(data, units, f, "AQUFLUX", defaults, unit_types)
+end
+
 function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:AQUCHWAT})
     n = aquifer_dimensions(outer_data, :NANAQU)
     def_and_u = [
@@ -285,27 +335,16 @@ function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:AQUANCON})
     def_and_u = [
         (1, :id), # Aquifer no
         (1, :id), # I start
-        (1, :id), # I stop
+        (-1, :id), # I stop (default is the grid extent)
         (1, :id), # J start
-        (1, :id), # J stop
+        (-1, :id), # J stop
         (1, :id), # K start
-        (1, :id), # K stop
+        (-1, :id), # K stop
         ("Defaulted", :id), # Where does it connect?
         (NaN, :area), # surface area to aquifer
         (1.0, :id), # Magic multiplier to flow rate
         ("NO", :id) # Allow interior aquifer connections
     ]
-    defaults = map(first, def_and_u)
-    utypes = map(last, def_and_u)
-    out = []
-    while true
-        rec = read_record(f)
-        if length(rec) == 0
-            break
-        end
-        l = parse_defaulted_line(rec, defaults)
-        swap_unit_system_axes!(l, units, utypes)
-        push!(out, l)
-    end
-    data["AQUANCON"] = out
+    return parse_analytical_aquifer_records!(data, units, f, "AQUANCON",
+        map(first, def_and_u), map(last, def_and_u))
 end

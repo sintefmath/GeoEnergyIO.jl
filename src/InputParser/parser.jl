@@ -233,6 +233,9 @@ function parse_data_file!(outer_data, filename, data = outer_data;
                 # All done!
                 finish_current_section!(data, unit_systems, cfg, outer_data)
                 break
+            elseif m == :ENDINC
+                is_outer && throw(ArgumentError("ENDINC is only valid in an INCLUDE file."))
+                break
             elseif skip_mode
                 parser_message(cfg, outer_data, "$m", "Keyword skipped.")
             else

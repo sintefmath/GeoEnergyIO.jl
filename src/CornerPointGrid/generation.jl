@@ -12,8 +12,8 @@ of 2D arrays, where each array represents the depth of a horizon at each point
 in the grid. The horizons must be the same size and will be used to create the
 top and bottom of each cell in the grid. At least two horizons must be provided,
 one for the top and one for the bottom of the grid, and additional horizons can
-be provided. If horizons intersect, the cells will be pinched so that the lowest
-horizon is preserved.
+be provided. Depth increases downwards. At intersections earlier horizons take
+precedence. Fully collapsed cells are inactive.
 
 The grid will be created with the given `X` and `Y` coordinates which are
 vectors/ranges of equal length to the number of rows and columns in the depths
@@ -50,20 +50,21 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
         transforms = [transforms]
     end
     num_layers = length(depths)-1
-    if layer_width isa Int
+    num_layers >= 1 || throw(ArgumentError("Provide at least two horizons"))
+    if layer_width isa Integer
         nz_layer = fill(layer_width, num_layers)
     else
         length(layer_width) == num_layers || throw(ArgumentError("nz must have length $(length(depths)-1)"))
-        all(layer_width .> 1) || throw(ArgumentError("nz must be positive for all entries"))
         nz_layer = layer_width
     end
+    all(n -> n isa Integer && n > 0, nz_layer) || throw(ArgumentError("Layer widths must be positive integers"))
     nz = sum(nz_layer) + 1
-    X = collect(X)
-    Y = collect(Y)
+    X = collect(Float64, X)
+    Y = collect(Float64, Y)
     nx = length(X)
     ny = length(Y)
 
-    length(depths) > 0 || throw(ArgumentError("depths must have at least two elements (top/bottom)"))
+    check_grid_axes(X, Y)
     for (i, d) in enumerate(depths)
         size(d) == (nx, ny) || throw(ArgumentError("depths must have size ($nx, $ny), was $(size(d)) for depth #$i"))
     end
@@ -80,20 +81,14 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
         end
         return vals
     end
-    function resample_1d(vals, n::Int)
-        I = get_1d_interpolator(vals, vals)
-        new_x = range(first(vals), last(vals), length = n)
-        return I.(new_x)
-    end
     if !ismissing(sz)
         length(sz) == 2 || throw(ArgumentError("sz must have length 2"))
         nx, ny = sz
         nx::Int
         ny::Int
-        nx > 0 || throw(ArgumentError("sz[1] must be positive"))
-        ny > 0 || throw(ArgumentError("sz[2] must be positive"))
-        X_new = resample_1d(X, sz[1])
-        Y_new = resample_1d(Y, sz[2])
+        min(nx, ny) >= 2 || throw(ArgumentError("Need at least two pillars per axis"))
+        X_new = range(first(X), last(X), length = nx)
+        Y_new = range(first(Y), last(Y), length = ny)
         depths_new = [resample_2d(d, sz) for d in depths]
         # Replace values since they might be captured.
         X = X_new
@@ -101,6 +96,21 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
         depths = depths_new
     end
 
+    # Carry pinch-outs through the entire stack without modifying caller data.
+    depths = [Matrix{Float64}(d) for d in depths]
+    valid = [isfinite.(d) for d in depths]
+    for p in eachindex(first(depths))
+        # Fill gaps only for consistent inactive geometry. Keep the original
+        # masks so both intervals bordering a missing pick stay inactive.
+        first_valid = findfirst(d -> isfinite(d[p]), depths)
+        previous = isnothing(first_valid) ? 0.0 : depths[first_valid][p]
+        for d in depths
+            if isfinite(d[p])
+                previous = max(previous, d[p])
+            end
+            d[p] = previous
+        end
+    end
     coord = zeros(nx*ny, 6)
     for i in 1:nx
         for j in 1:ny
@@ -109,10 +119,8 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
             y_t = Y[j]
             z_t = depths[1][i, j]
             z_b = depths[end][i, j]
-            if isnan(z_t) || isnan(z_b)
-                z_t = z_b = 0.0
-            end
             x_t, y_t, x_b, y_b = xy_transform(x_t, y_t, i, j, z_t, z_b)
+            all(isfinite, (x_t, y_t, x_b, y_b)) || throw(ArgumentError("Invalid pillar ($i, $j)"))
             coord[I, 1] = x_t
             coord[I, 2] = y_t
             coord[I, 3] = z_t
@@ -132,7 +140,8 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
         bottom = depths[layerNo+1]
         num_vertical_cells_in_layer = nz_layer[layerNo]
         @. layer_index[:, :, (k_offset+1):(k_offset+num_vertical_cells_in_layer)] = layerNo
-        cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, D, k_offset, num_vertical_cells_in_layer, transforms)
+        mask = valid[layerNo] .& valid[layerNo+1]
+        cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, mask, D, k_offset, num_vertical_cells_in_layer, transforms)
         k_offset += num_vertical_cells_in_layer
     end
     coord_vec = vec(coord')
@@ -145,7 +154,14 @@ function cpgrid_from_horizons(X, Y, depths, sz = missing;
     )
 end
 
-function cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, D, k_offset, num_vertical_cells_in_layer, transforms)
+function check_grid_axes(axes...)
+    for axis in axes
+        length(axis) >= 2 && all(isfinite, axis) && all(>(0), diff(axis)) ||
+            throw(ArgumentError("Each axis needs at least two strictly increasing finite coordinates"))
+    end
+end
+
+function cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, mask, D, k_offset, num_vertical_cells_in_layer, transforms)
     for k_base in 1:num_vertical_cells_in_layer
         k = k_base + k_offset
         @assert k <= D[3]
@@ -154,33 +170,32 @@ function cpgrid_from_horizons_add_layer!(zcorn, actnum, X, Y, top, bottom, D, k_
             for j in 1:D[2]
                 y_cell = (Y[j] + Y[j+1])/2
                 cell = ijk_to_linear(i, j, k, D)
-                # @info cell
+                has_thickness = false
                 for i_upper in (0, 1)
                     for j_upper in (0, 1)
                         z_t = top[i+i_upper, j+j_upper]
                         z_d = bottom[i+i_upper, j+j_upper]
-                        z_d = max(z_t, z_d)
                         Δz = (z_d - z_t)/num_vertical_cells_in_layer
                         low_ix = get_corner_index(cell, (i_upper, j_upper, 0), D)
                         hi_ix = get_corner_index(cell, (i_upper, j_upper, 1), D)
 
                         z_low = z_t + (k_base-1)*Δz
-                        z_high = z_t + k_base*Δz
-                        if !isfinite(z_low) || !isfinite(z_high)
-                            actnum[i, j, k] = false
-                            z_low = z_high = 0.0
-                        else
-                            x = X[i + i_upper]
-                            y = Y[j + j_upper]
-                            for F_t in transforms
-                                z_low = F_t(x, y, z_low, x_cell, y_cell, i, j, k)
-                                z_high = F_t(x, y, z_high, x_cell, y_cell, i, j, k)
-                            end
+                        z_high = k_base == num_vertical_cells_in_layer ? z_d : z_t + k_base*Δz
+                        actnum[i,j,k] &= mask[i+i_upper,j+j_upper]
+                        x = X[i + i_upper]
+                        y = Y[j + j_upper]
+                        for F_t in transforms
+                            z_low = F_t(x, y, z_low, x_cell, y_cell, i, j, k)
+                            z_high = F_t(x, y, z_high, x_cell, y_cell, i, j, k)
                         end
+                        isfinite(z_low) && isfinite(z_high) && z_low <= z_high ||
+                            throw(ArgumentError("Invalid transformed depths at cell ($i, $j, $k)"))
+                        has_thickness |= z_high > z_low
                         zcorn[low_ix] = z_low
                         zcorn[hi_ix] = z_high
                     end
                 end
+                actnum[i, j, k] &= has_thickness
             end
         end
     end

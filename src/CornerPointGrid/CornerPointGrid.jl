@@ -3,7 +3,7 @@ module CornerPointGrid
     import Jutul: Cells, Faces, BoundaryFaces
     import Jutul: number_of_cells, number_of_faces, number_of_boundary_faces
     import Jutul: cell_ijk
-    import Jutul: set_mesh_entity_tag!
+    import Jutul: set_mesh_entity_tag!, get_mesh_entity_tag
     import Jutul: mesh_entity_has_tag
     import Jutul: LinearInterpolant, get_1d_interpolator
     import Jutul: BilinearInterpolant, get_2d_interpolator
@@ -26,4 +26,9 @@ module CornerPointGrid
     include("utils.jl")
     include("pinch.jl")
     include("generation.jl")
+    include("structural.jl")
+    include("pillars.jl")
+    include("split_surfaces.jl")
+    include("trace_mapping.jl")
+    include("bedding.jl")
 end

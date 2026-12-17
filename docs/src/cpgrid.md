@@ -88,6 +88,11 @@ The package also contains functionality for generating corner-point meshes.
 ```@docs
 cpgrid_from_horizons
 cpgrid_from_faulted_surfaces
+screen_fault_traces
+map_fault_traces
+map_grid_structure
+fill_fault_blocks
+restore_erosion
 Horizon
 GridFault
 map_facies!

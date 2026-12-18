@@ -16,7 +16,11 @@ makedocs(;
         "Home" => "index.md",
         "parser.md",
         "cpgrid.md",
-        "structural.md",
+        "Structural grids" => [
+            "Tutorial" => "structural.md",
+            "Examples" => "structural_examples.md",
+            "API reference" => "structural_api.md",
+        ],
         "standard_io.md",
         "resdata.md",
     ],

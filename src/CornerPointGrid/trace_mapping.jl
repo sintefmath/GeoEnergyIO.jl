@@ -155,7 +155,7 @@ function map_grid_structure(X,Y,grid; transform=tuple, fraction=0.5)
     0 <= fraction <= 1 || throw(ArgumentError("Expected fraction in [0,1]"))
     nx,ny,nz = grid["cartDims"]
     coord = reshape(grid["COORD"],6,nx+1,ny+1)
-    active = reshape(grid_activity(grid),nx*ny,nz)
+    active = reshape(grid_actnum(grid),nx*ny,nz)
     points = map(CartesianIndices((nx+1,ny+1))) do idx
         x,y,z,u,v,w = view(coord,:,idx)
         a,b = transform(x,y)

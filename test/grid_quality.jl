@@ -1,4 +1,5 @@
 using GeoEnergyIO, Test, Jutul
+using GeoEnergyIO.CornerPointGrid
 
 @testset "Structural grid edge cases" begin
     x = 0:4

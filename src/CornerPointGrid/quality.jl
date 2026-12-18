@@ -4,12 +4,10 @@
 
 Inspect a corner-point grid without repairing it. Pass a previously processed
 mesh and geometry to check the actual simulation topology without rebuilding.
-Requires Jutul.MeshQualityControl and a grid that can be meshed.
 
 The report uses logical Cartesian indices for cells and mesh indices for
-faces. `bad_cells` identifies the affected side of a face. In addition
-to Jutul's volume, area and normal checks, inspect the right neighbour of
-each internal face, negative corner thickness and overlapping active layers.
+faces. Inspect `bad_cells` for invalid volumes, face areas or orientations,
+negative corner thickness and overlapping active layers.
 `ztol` is the allowed vertical overlap or inversion in depth units.
 
 `thin_cells` uses mean corner thickness. `vertical_gaps` lists consecutive
@@ -20,7 +18,6 @@ These three advisory fields do not determine `ok`.
 function check_grid_quality(grid, mesh=mesh_from_grid_section(grid; repair_zcorn=false);
         geometry=Jutul.tpfv_geometry(mesh), thickness_tol=0, ztol=0)
     check_grid_tolerances(; thickness_tol,ztol)
-    isdefined(Jutul,:MeshQualityControl) || throw(ArgumentError("Update Jutul to use MeshQualityControl"))
     qc = Jutul.MeshQualityControl
     geo = geometry
     nx,ny,nz = Int.(Tuple(grid["cartDims"]))

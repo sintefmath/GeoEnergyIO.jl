@@ -3,7 +3,8 @@
     cpgrid_from_horizons(X, Y, depths, (100, 100))
     cpgrid_from_horizons(X, Y, depths, sz = missing;
         layer_width = 1,
-        transforms = (), thread_type = :serial,
+        transforms = (),
+        thread_type = :serial,
         xy_transform = (x, y, i, j, z_t, z_b) -> (x, y, x, y)
     )
 
@@ -27,7 +28,8 @@ as the horizons.
   an array of integers with the same length as the number of horizons/depths
   minus one. Default is 1, i.e. that each layer has one cell in the vertical
   direction.
-- `thread_type`: Use `:threads` with thread-safe transforms to process rows using Jutul.
+- `thread_type`: Process rows sequentially (`:serial`, the default) or in parallel
+  (`:threads`). Parallel execution requires thread-safe transforms.
 - `transforms`: A function or an array of functions that can be used to modify
   the depth of each cell. The function(s) should take the following arguments:
   `x`, `y`, `z`, `x_c`, `y_c`, `i`, `j`, `k`, where `x`, `y` and `z` are the
@@ -44,7 +46,8 @@ as the horizons.
 """
 function cpgrid_from_horizons(X, Y, depths, sz = missing;
         layer_width = 1,
-        transforms = (), thread_type = :serial,
+        transforms = (),
+        thread_type = :serial,
         xy_transform = (x, y, i, j, z_t, z_b) -> (x, y, x, y)
     )
     if transforms isa Function

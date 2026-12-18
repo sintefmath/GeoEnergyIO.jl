@@ -1,4 +1,18 @@
 using GeoEnergyIO, Jutul, Test
+using GeoEnergyIO.CornerPointGrid
+
+@testset "Corner-point grid exports" begin
+    for name in (:mesh_from_grid_section, :cpgrid_from_horizons)
+        @test name in names(GeoEnergyIO)
+        @test getfield(GeoEnergyIO, name) === getfield(GeoEnergyIO.CornerPointGrid, name)
+    end
+    for name in (:Horizon, :GridFault, :BedSet, :cpgrid_from_beds, :cpgrid_from_faulted_surfaces,
+                 :map_fault_traces, :screen_fault_traces, :map_grid_structure, :fill_fault_blocks,
+                 :restore_erosion, :map_facies!, :check_grid_quality)
+        @test name in names(GeoEnergyIO.CornerPointGrid)
+        @test name ∉ names(GeoEnergyIO)
+    end
+end
 
 @testset "Nonuniform fault stations" begin
     xy = 0:10:100

@@ -1,4 +1,5 @@
 using GeoEnergyIO, Test, Jutul
+using GeoEnergyIO.CornerPointGrid
 # Exercise the GRDECL reader and mesh processor together on generated grids.
 function roundtrip_grid(path, grid)
     open(path, "w") do io

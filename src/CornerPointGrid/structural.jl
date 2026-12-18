@@ -177,8 +177,16 @@ end
 
 """
     cpgrid_from_horizons(X, Y, horizons::AbstractVector{<:Horizon};
-        layer_width=1, faults=[], erosion=nothing, min_thickness=0, facies=nothing,
-        intersection_tol=1e-8, determinant_tol=1e-10, max_iterations=24, thread_type=:serial)
+        layer_width = 1,
+        faults = GridFault[],
+        erosion = nothing,
+        min_thickness = 0,
+        facies = nothing,
+        intersection_tol = 1e-8,
+        determinant_tol = 1e-10,
+        max_iterations::Int = 24,
+        thread_type = :serial
+    )
 
 Sample named surfaces in depositional order from shallow to deep. Subdivide,
 truncate from above at the optional erosion Horizon, then sum fault offsets.
@@ -189,8 +197,16 @@ threshold `intersection_tol`, dimensionless minimum strike determinant
 `determinant_tol` and an iteration limit `max_iterations`.
 """
 function cpgrid_from_horizons(X, Y, horizons::AbstractVector{<:Horizon};
-        layer_width = 1, faults = GridFault[], erosion = nothing, min_thickness = 0, facies = nothing,
-        intersection_tol=1e-8, determinant_tol=1e-10, max_iterations::Int=24, thread_type=:serial)
+        layer_width = 1,
+        faults = GridFault[],
+        erosion = nothing,
+        min_thickness = 0,
+        facies = nothing,
+        intersection_tol = 1e-8,
+        determinant_tol = 1e-10,
+        max_iterations::Int = 24,
+        thread_type = :serial
+    )
     check_grid_tolerances(; min_thickness,intersection_tol,determinant_tol)
     max_iterations > 0 || throw(ArgumentError("max_iterations must be positive"))
     names = [h.name for h in horizons]
@@ -273,7 +289,7 @@ and the final edge included. Outside centers require an explicit fallback code.
 function map_facies!(grid, source)
     dims = Tuple(grid["cartDims"])
     layers = get(grid,"LAYERNUM",nothing)
-    active = grid_activity(grid)
+    active = grid_actnum(grid)
     if source isa AbstractVector
         length(source) == (isnothing(layers) ? dims[3] : maximum(layers)) || throw(DimensionMismatch("Need one code per interval"))
     elseif source isa AbstractArray

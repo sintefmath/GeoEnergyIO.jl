@@ -3,10 +3,8 @@ module GeoEnergyIO
     using LazyArtifacts
     export parse_data_file
     export parse_grdecl_file
-    export mesh_from_grid_section, check_grid_quality
-    export cpgrid_from_horizons, Horizon, GridFault, map_facies!
-    export BedSet, cpgrid_from_beds
-    export cpgrid_from_faulted_surfaces, map_fault_traces, screen_fault_traces, map_grid_structure, fill_fault_blocks, restore_erosion
+    export mesh_from_grid_section
+    export cpgrid_from_horizons
     export get_data_file_cell_region
     export number_of_tables
     export convert_between_unit_systems
@@ -17,10 +15,7 @@ module GeoEnergyIO
     import .InputParser: parse_data_file, parse_grdecl_file, get_data_file_cell_region, number_of_tables, DeckUnitSystem, deck_unit, convert_between_unit_systems
 
     include("CornerPointGrid/CornerPointGrid.jl")
-    import .CornerPointGrid: mesh_from_grid_section, check_grid_quality
-    import .CornerPointGrid: cpgrid_from_horizons, Horizon, GridFault, map_facies!
-    import .CornerPointGrid: BedSet, cpgrid_from_beds
-    import .CornerPointGrid: cpgrid_from_faulted_surfaces, map_fault_traces, screen_fault_traces, map_grid_structure, fill_fault_blocks, restore_erosion
+    import .CornerPointGrid: mesh_from_grid_section, cpgrid_from_horizons
 
     include("RESQML/RESQML.jl")
     include("IXParser/IXParser.jl")

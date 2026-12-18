@@ -1,3 +1,11 @@
+"""
+    GeoEnergyIO.CornerPointGrid
+
+Import with `using GeoEnergyIO.CornerPointGrid` to generate structural grids.
+The structural modelling API is experimental and may change. The existing
+`mesh_from_grid_section` and matrix-based `cpgrid_from_horizons` interfaces
+remain available directly from `GeoEnergyIO`.
+"""
 module CornerPointGrid
     import Jutul
     import Jutul: UnstructuredMesh, CartesianMesh
@@ -14,7 +22,11 @@ module CornerPointGrid
     import StaticArrays: SVector
     import LinearAlgebra: cross, dot, norm, pinv
     import GeoEnergyIO.InputParser: parse_grdecl_file
-    export mesh_from_grid_section
+    export mesh_from_grid_section, cpgrid_from_horizons
+    export Horizon, GridFault, BedSet, cpgrid_from_beds, cpgrid_from_faulted_surfaces
+    export map_fault_traces, screen_fault_traces, map_grid_structure, fill_fault_blocks
+    export restore_erosion, map_facies!, check_grid_quality
+
     # Default ztol for determining if two z-coordinates are effectively the
     # same in a corner-point pillar.
     const DEFAULT_ZTOL = 0.0

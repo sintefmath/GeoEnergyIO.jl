@@ -597,9 +597,9 @@ function grid_from_primitives(primitives; nnc = missing, pinch = missing)
                 # Then find the global node indices
                 node_indices = map((line, i) -> line.nodes[i], current_column_lines, node_in_pillar_indices)
                 node_indices = add_extra_nodes_to_horizontal_edge(node_indices, extra_edge_node_map)
-                # faceno index maps to the next face inserted
-                push!(pinched_faces, length(I_faces.face_pos))
+                faceno = length(I_faces.face_pos)
                 insert_face!(I_faces, B_faces, top_cell, bottom_cell, node_indices, is_vertical = false, is_boundary = false, is_idir = false, face_type = :bottom, rev = false)
+                length(I_faces.face_pos) > faceno && push!(pinched_faces, faceno)
                 pinch_count += 1
             end
         end
@@ -824,11 +824,16 @@ function insert_interior_face!(I_faces, prev_cell, cell, nodes, is_vertical, is_
 end
 
 function insert_face!(I_faces, B_faces, prev_cell, cell, nodes; is_boundary, is_vertical, is_idir, face_type, rev, boundary_type = face_type)
-    if is_boundary
-        insert_boundary_face!(B_faces, prev_cell, cell, nodes, is_vertical, is_idir, face_type, rev, boundary_type = boundary_type)
-    else
-        @assert rev == false
-        insert_interior_face!(I_faces, prev_cell, cell, nodes, is_vertical, is_idir, face_type)
+    # At a pinch-out two intersections can produce the same vertex.
+    # Preserve cyclic order and avoid copying ordinary faces.
+    allunique(nodes) || (nodes = unique(nodes))
+    if length(nodes) > 2
+        if is_boundary
+            insert_boundary_face!(B_faces, prev_cell, cell, nodes, is_vertical, is_idir, face_type, rev, boundary_type = boundary_type)
+        else
+            @assert rev == false
+            insert_interior_face!(I_faces, prev_cell, cell, nodes, is_vertical, is_idir, face_type)
+        end
     end
 end
 

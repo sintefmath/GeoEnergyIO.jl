@@ -8,6 +8,9 @@ end
 include("pinch_keyword.jl")
 include("tuning.jl")
 include("corner_geometry.jl")
+include("structural.jl")
+include("fitted_grids.jl")
+include("grid_quality.jl")
 include("parser_records.jl")
 include("injection_units.jl")
 include("analytical_aquifers.jl")
@@ -137,7 +140,8 @@ import Jutul.MeshQualityControl: check_normals, si_unit
         (name="2_6_node_pinch.txt", nf=2, nc=3, bnf=13)
         (name="sloped.txt", nf=14, nc=8, bnf=28)
         (name="2col.txt", nf=7, nc=6, bnf=22)
-        (name="model3_20_20_50.txt", nf=43091, nc=14675, bnf=4964)
+        # Excludes 26 internal and 75 boundary overlaps reduced to lines.
+        (name="model3_20_20_50.txt", nf=43065, nc=14675, bnf=4889)
     ]
     for (name, nf_ref, nc_ref, nbf_ref) in grdecl_cases
         @testset "$name" begin
@@ -154,6 +158,12 @@ import Jutul.MeshQualityControl: check_normals, si_unit
             @test nc == nc_ref
             @test nbf == nbf_ref
             @test nf == nf_ref
+            for faces in (g.faces, g.boundary_faces)
+                @test all(1:length(faces.neighbors)) do f
+                    ns = faces.faces_to_nodes[f]
+                    length(ns) >= 3 && allunique(ns)
+                end
+            end
         end
     end
 

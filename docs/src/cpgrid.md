@@ -83,10 +83,11 @@ fig
 
 ## Generation of corner-point meshes
 
-The package also contains functionality for generating corner-point meshes.
+Use one depth matrix per horizon to generate a mesh. For named horizons,
+fault traces and bed sets, see [Structural grids](@ref).
 
 ```@docs
-cpgrid_from_horizons
+cpgrid_from_horizons(X, Y, depths, sz = missing)
 ```
 
 ### Example of mesh generation

@@ -53,7 +53,6 @@ module InputParser
         skip_kw!(:VAPPARS, 1, PARSER_MISSING_SUPPORT)
         skip_kw!(:RESTART, 1, PARSER_MISSING_SUPPORT)
         skip_kw!(:NETBALAN, 1, PARSER_MISSING_SUPPORT)
-        skip_kw!(:JFUNC, 1, PARSER_MISSING_SUPPORT)
         # Keywords with any number of records, terminated by empty records
         for kw in [
                 :WSEGSICD,

@@ -201,11 +201,29 @@ function parse_keyword!(data, outer_data, units, cfg, f, v::Union{Val{:SOMGAS}, 
     data["$k"] = parse_region_matrix_table(f, ns)
 end
 
+"""
+    capillary_pressure_column_unit(outer_data, is_water)
+
+Unit of the capillary pressure column in a saturation function table. The column
+holds the dimensionless Leverett J-function if `JFUNC` is active for that table.
+"""
+function capillary_pressure_column_unit(outer_data, is_water)
+    grid = get(outer_data, "GRID", nothing)
+    if !isnothing(grid) && haskey(grid, "JFUNC")
+        phases = grid["JFUNC"][1]
+        if phases == "BOTH" || phases == (is_water ? "WATER" : "GAS")
+            return :identity
+        end
+    end
+    return :pressure
+end
+
 function parse_keyword!(data, outer_data, units, cfg, f, v::Union{Val{:SWOF}, Val{:SGOF}, Val{:SLGOF}})
     k = unpack_val(v)
     sat_tab = parse_saturation_table(f, outer_data)
+    pc_unit = capillary_pressure_column_unit(outer_data, k == :SWOF)
     for tab in sat_tab
-        swap_unit_system_axes!(tab, units, (:identity, :identity, :identity, :pressure))
+        swap_unit_system_axes!(tab, units, (:identity, :identity, :identity, pc_unit))
     end
     data["$k"] = sat_tab
 end
@@ -213,8 +231,9 @@ end
 function parse_keyword!(data, outer_data, units, cfg, f, v::Union{Val{:SWFN}, Val{:SGFN}})
     k = unpack_val(v)
     sat_tab = parse_saturation_table(f, outer_data)
+    pc_unit = capillary_pressure_column_unit(outer_data, k == :SWFN)
     for tab in sat_tab
-        swap_unit_system_axes!(tab, units, (:identity, :identity, :pressure))
+        swap_unit_system_axes!(tab, units, (:identity, :identity, pc_unit))
     end
     data["$k"] = sat_tab
 end

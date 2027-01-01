@@ -319,6 +319,26 @@ function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:PINCH})
     data["PINCH"] = parsed
 end
 
+function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:JFUNC})
+    # Phases, oil-water and oil-gas surface tension, porosity exponent,
+    # permeability exponent and permeability direction.
+    rec = read_record(f)
+    tdims = ["BOTH", NaN, NaN, 0.5, 0.5, "XY"]
+    parsed = parse_defaulted_line(rec, tdims)
+    phases = uppercase(parsed[1])
+    direction = uppercase(parsed[6])
+    phases in ("WATER", "GAS", "BOTH") || throw(ArgumentError("JFUNC item 1 must be WATER, GAS or BOTH, was $phases."))
+    direction in ("XY", "X", "Y", "Z") || throw(ArgumentError("JFUNC item 6 must be XY, X, Y or Z, was $direction."))
+    if phases != "GAS" && !(parsed[2] >= 0.0)
+        throw(ArgumentError("JFUNC $phases requires a non-negative oil-water surface tension (item 2)."))
+    end
+    if phases != "WATER" && !(parsed[3] >= 0.0)
+        throw(ArgumentError("JFUNC $phases requires a non-negative oil-gas surface tension (item 3)."))
+    end
+    # Surface tension is given in dynes/cm in all unit systems. Convert to N/m.
+    data["JFUNC"] = Any[phases, 1e-3*parsed[2], 1e-3*parsed[3], parsed[4], parsed[5], direction]
+end
+
 function parse_keyword!(data, outer_data, units, cfg, f, ::Val{:FAULTS})
     read_record
     tdims = ["NAME", -1, -1, -1, -1, -1, -1, "XYZ_IJK"]
